@@ -1,0 +1,1190 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  // directUrl = env("DIRECT_URL")
+}
+generator client {
+  provider = "prisma-client-js"
+}
+
+generator pothos {
+  provider = "prisma-pothos-types"
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum Role {
+  USER
+  ADMIN
+  DELIVERY
+  WAITER
+  CHEF
+  MANAGER
+
+  // Hotel / PMS roles
+  RECEPTION
+  HOUSEKEEPING
+  ACCOUNTING
+}
+
+enum OrderStatus {
+  PREPARING
+  UNASSIGNED
+  COLLECTED
+  DELIVERED
+  PENDING
+  READY
+  SERVED
+  COMPLETED
+  CANCELLED
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+enum NotificationPriority {
+  LOW
+  NORMAL
+  HIGH
+}
+
+enum NotificationStatus {
+  READ
+  UNREAD
+}
+
+enum WaitlistStatus {
+  WAITING
+  CALLED
+  SEATED
+  CANCELLED
+}
+
+
+// -----------------------------------------------------------------------------
+// Hotel / PMS Enums (additive; does not break existing restaurant flow)
+// -----------------------------------------------------------------------------
+
+enum UnitKind {
+  TABLE
+  ROOM
+}
+
+enum RoomStatus {
+  VACANT_CLEAN
+  VACANT_DIRTY
+  OCCUPIED
+  OUT_OF_ORDER
+  MAINTENANCE
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  NO_SHOW
+}
+
+enum BookingSource {
+  WALK_IN
+  PHONE
+  WEBSITE
+  OTA
+  AGENT
+  EMPLOYEE
+}
+
+enum CancellationPolicyType {
+  FLEXIBLE
+  SEMI_FLEXIBLE
+  NON_REFUNDABLE
+}
+
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+enum ChargeType {
+  ROOM_NIGHT
+  EXTRA
+  TAX
+  FEE
+  DISCOUNT
+  ROOM_SERVICE
+  DAMAGE
+  DEPOSIT
+  ADJUSTMENT
+  CANCELLATION_PENALTY
+}
+
+enum FolioStatus {
+  OPEN
+  CLOSED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  BANK_TRANSFER
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  REFUNDED
+  FAILED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  VOID
+}
+
+enum TaskType {
+  HOUSEKEEPING
+  MAINTENANCE
+  GUEST_REQUEST
+  FRONT_DESK
+  ACCOUNTING
+  OTHER
+}
+
+enum TaskStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum MessageChannel {
+  EMAIL
+  SMS
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+enum TaxType {
+  PERCENT
+  FIXED
+}
+
+enum FeeFrequency {
+  PER_NIGHT
+  PER_STAY
+}
+
+// "Measured" permissions stored in DB so roles can be tuned without code changes.
+// (You can still hard-code default mappings via prisma/seed.ts)
+enum Permission {
+  HOTEL_VIEW
+  HOTEL_EDIT
+  HOTEL_CANCEL
+  HOTEL_PRICING
+  HOTEL_REFUNDS
+  HOTEL_REPORTS
+  HOTEL_ADMIN
+
+  HOUSEKEEPING_UPDATE
+  TASK_MANAGE
+  MESSAGING_SEND
+}
+
+// -----------------------------------------------------------------------------
+// Existing + Enhanced Models
+// -----------------------------------------------------------------------------
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  // Relation
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  // Relation
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([userId])
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  accounts      Account[]
+  sessions      Session[]
+  role          Role      @default(USER)
+  profile       Profile?
+
+  // Old "order" array, preserved from old schema
+  order    Order[]
+  favorite Favorite?
+
+  // New relations
+  reservations        Reservation[]
+  notifications       Notification[]
+  waitlists           Waitlist[]
+  createdReservations Reservation[]  @relation("CreatorOfReservation")
+
+// Hotel / PMS relations (additive)
+createdBookings      Booking[]      @relation("BookingCreatedBy")
+assignedBookingRooms BookingRoom[]  @relation("BookingRoomAssignedBy")
+tasksAssigned        EmployeeTask[] @relation("TaskAssignedTo")
+tasksCreated         EmployeeTask[] @relation("TaskCreatedBy")
+taskComments         TaskComment[]  @relation("TaskCommentAuthor")
+folioLinesCreated    FolioLine[]    @relation("FolioLineCreatedBy")
+paymentsCreated      Payment[]      @relation("PaymentCreatedBy")
+messagesCreated      MessageLog[]   @relation("MessageCreatedBy")
+roomMovesCreated     RoomMove[]     @relation("RoomMoveBy")
+auditLogs            AuditLog[]     @relation("AuditActor")
+
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Profile {
+  id    String  @id @default(cuid())
+  phone String?
+  img   String?
+  name  String?
+  email String  @unique
+
+  // Relation
+  user User @relation(fields: [email], references: [email])
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model VerificationToken {
+  // Added an id and timestamps for consistency
+  id         String   @id @default(cuid())
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([identifier, token])
+}
+
+model Notification {
+  id        String               @id @default(cuid())
+  userEmail String
+  // Relate by user email (backward compatibility)
+  user      User                 @relation(fields: [userEmail], references: [email], onDelete: Cascade)
+  type      String
+  priority  NotificationPriority @default(NORMAL)
+  message   String
+  status    NotificationStatus   @default(UNREAD)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([userEmail])
+}
+
+model Restaurant {
+  id          String  @id @default(cuid())
+  name        String
+  address     String? @default("rmat hsron 14")
+  openTimes   Json[]
+  deliveryFee Float   @default(4)
+  serviceFee  Float   @default(3)
+  bannerImg   String?
+  rating      Float   @default(4.5)
+
+  // Relationship
+  areas Area[]
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Menu {
+  id           String   @id @default(cuid())
+  title        String
+  shortDescr   String
+  longDescr    String?
+  price        Float
+  sellingPrice Float?
+  image        String
+  prepType     String[]
+  onPromo      Boolean  @default(false)
+
+  // Old category string (backward compatibility)
+  category String
+
+  // New relation to Category
+  categoryId String?
+  Category   Category? @relation(fields: [categoryId], references: [id])
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([category])
+  @@index([categoryId])
+}
+
+model Category {
+  id    String @id @default(cuid())
+  title String @unique
+  desc  String
+  img   String
+
+  menus Menu[]
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  orderNumber     String      @unique
+  cart            Json[]
+  orderDate       DateTime    @default(now())
+  deliveryTime    DateTime?   @default(now())
+  userName        String
+  userEmail       String
+  user            User        @relation(fields: [userEmail], references: [email])
+  userPhone       String  @default("")
+  paymentToken    String?
+  paid            Boolean     @default(false)
+  delivery        Delivery?
+  deliveryAddress String  @default("")
+  deliveryFee     Float       @default(4)
+  serviceFee      Float       @default(3)
+  status          OrderStatus @default(PREPARING)
+  note            String?
+  discount        Float?
+  total           Float
+
+  // New fields
+  items        Json?     @default("[]")
+  preOrder     Boolean   @default(false)
+  pickupTime   DateTime?
+  specialNotes String?
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Relationship to Table
+  tableId String?
+  table   Table?  @relation(fields: [tableId], references: [id], onDelete: SetNull)
+
+// Optional link to hotel booking (room-service orders)
+bookingId String?
+booking   Booking? @relation("BookingRoomServiceOrders", fields: [bookingId], references: [id], onDelete: SetNull)
+
+
+  // Indexes
+  @@index([userEmail])
+  @@index([tableId])
+  @@index([bookingId])
+}
+
+model Delivery {
+  id          String @id @default(cuid())
+  driverName  String
+  driverEmail String
+  driverPhone String
+
+  orderNum String @unique
+  order    Order  @relation(fields: [orderNum], references: [orderNumber])
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Favorite {
+  id        String   @id @default(cuid())
+  userEmail String   @unique
+  user      User     @relation(fields: [userEmail], references: [email])
+  menu      String[]
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([userEmail])
+}
+
+// -----------------------------------------------------------------------------
+// New Models / Logic
+// -----------------------------------------------------------------------------
+
+model Area {
+  id             String  @id @default(cuid())
+  name           String  @unique
+  description    String?
+  floorPlanImage String?
+
+  // Self-relation for hierarchy
+  parentId String?
+  parent   Area?   @relation("ParentToChildren", fields: [parentId], references: [id])
+  children Area[]  @relation("ParentToChildren")
+
+  // Relationship to Restaurant
+  restaurantId String?
+  restaurant   Restaurant? @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  // Additional relations
+  gridConfig GridConfig?
+  waitlists  Waitlist[]
+  tables     Table[]
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([parentId])
+  @@index([restaurantId])
+}
+
+model GridConfig {
+  id       String @id @default(cuid())
+  areaId   String @unique
+  area     Area   @relation(fields: [areaId], references: [id], onDelete: Cascade)
+  gridSize Int    @default(20)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([areaId])
+}
+
+model Table {
+  id              String   @id @default(cuid())
+  tableNumber     Int     
+  diners          Int
+  reserved        Boolean  @default(false)
+  specialRequests String[] @default([])
+  position        Json     @default("{ \"x\": 0, \"y\": 0 }")
+
+// ---------------------------------------------------------------------------
+// Hotel / PMS fields (additive)
+// This project reuses "Table" as a generic physical unit:
+// - kind=TABLE  -> restaurant table (existing flow)
+// - kind=ROOM   -> hotel room (new PMS flow)
+// ---------------------------------------------------------------------------
+kind              UnitKind   @default(TABLE)
+roomStatus        RoomStatus @default(VACANT_CLEAN)
+roomTypeId        String?
+roomType          RoomType?  @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
+
+// Housekeeping / cleaning signals
+lastCleanedAt DateTime?
+needsCleaning Boolean  @default(false)
+
+// Room preferences / accessibility
+accessibilityTags String[] @default([])
+
+// Convenience: current in-house booking (optional; helps board performance)
+currentBookingId String?
+currentBooking   Booking? @relation("TableCurrentBooking", fields: [currentBookingId], references: [id], onDelete: SetNull)
+
+
+  areaId String
+  area   Area   @relation(fields: [areaId], references: [id], onDelete: Cascade)
+
+  // multiple reservations
+  reservations Reservation[]
+  // orders associated with this table
+  orders       Order[]
+  // usage stats
+  usageStats   TableUsage?
+
+
+// ---------------------------------------------------------------------------
+// Hotel / PMS relations (additive)
+// ---------------------------------------------------------------------------
+bookingRooms   BookingRoom[]  @relation("BookingRoomToRoom")
+roomAmenities  RoomAmenity[]  @relation("RoomAmenityToRoom")
+tasks          EmployeeTask[] @relation("TaskToRoom")
+roomMovesFrom  RoomMove[]     @relation("RoomMoveFrom")
+roomMovesTo    RoomMove[]     @relation("RoomMoveTo")
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([areaId])
+  @@unique([areaId, tableNumber])
+}
+
+model TableUsage {
+  id         String    @id @default(cuid())
+  tableId    String    @unique
+  table      Table     @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  usageCount Int       @default(0)
+  lastUsed   DateTime?
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Reservation {
+  id        String @id @default(cuid())
+  // who made the reservation
+  userEmail String
+  user      User   @relation(fields: [userEmail], references: [email], onDelete: Cascade)
+
+  // which table
+  tableId String
+  table   Table  @relation(fields: [tableId], references: [id], onDelete: Cascade)
+
+  status          ReservationStatus @default(PENDING)
+  reservationTime DateTime
+  numOfDiners     Int
+
+  // Store the role of the user at creation
+  createdBy Role
+
+  // Optionally store which user created it, also by email
+  createdByUserEmail String?
+  createdByUser      User?   @relation("CreatorOfReservation", fields: [createdByUserEmail], references: [email])
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([status])
+  @@index([userEmail])
+  @@index([tableId])
+}
+
+model Waitlist {
+  id        String @id @default(cuid())
+  // user on the waitlist
+  userEmail String
+  user      User   @relation(fields: [userEmail], references: [email])
+
+  // which area
+  areaId String
+  area   Area   @relation(fields: [areaId], references: [id])
+
+  numOfDiners Int
+  status      WaitlistStatus @default(WAITING)
+
+  // Additional fields
+  calledAt DateTime?
+  seatedAt DateTime?
+  priority Int?
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  // Indexes
+  @@index([userEmail])
+  @@index([areaId])
+}
+
+
+// -----------------------------------------------------------------------------
+// Hotel / PMS Models (additive)
+// -----------------------------------------------------------------------------
+
+model RoomType {
+  id               String  @id @default(cuid())
+  code             String  @unique
+  name             String
+  description      String?
+  image            String?
+  baseRate         Float   @default(0)
+  capacityAdults   Int     @default(2)
+  capacityChildren Int     @default(0)
+
+  // Tags for search + allocation rules
+  accessibilityTags String[] @default([])
+
+  // Relations
+  rooms     Table[]
+  amenities RoomTypeAmenity[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Amenity {
+  id       String  @id @default(cuid())
+  code     String  @unique
+  name     String
+  category String?
+  icon     String?
+
+  roomTypes RoomTypeAmenity[]
+  rooms     RoomAmenity[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model RoomTypeAmenity {
+  id         String   @id @default(cuid())
+  roomTypeId String
+  amenityId  String
+
+  roomType RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  amenity  Amenity  @relation(fields: [amenityId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([roomTypeId, amenityId])
+  @@index([roomTypeId])
+  @@index([amenityId])
+}
+
+model RoomAmenity {
+  id        String   @id @default(cuid())
+  roomId    String
+  amenityId String
+
+  room    Table   @relation("RoomAmenityToRoom", fields: [roomId], references: [id], onDelete: Cascade)
+  amenity Amenity @relation(fields: [amenityId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([roomId, amenityId])
+  @@index([roomId])
+  @@index([amenityId])
+}
+
+model Guest {
+  id          String  @id @default(cuid())
+  firstName   String
+  lastName    String
+  email       String?
+  phone       String?
+  idNumber    String?
+  nationality String?
+  notes       String?
+
+  bookings Booking[]
+  messages MessageLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([email])
+  @@index([phone])
+}
+
+model CancellationPolicy {
+  id       String                 @id @default(cuid())
+  name     String                 @unique
+  type     CancellationPolicyType @default(FLEXIBLE)
+  isActive Boolean                @default(true)
+
+  // JSON rules are flexible enough to cover all common policies:
+  // Example:
+  // {
+  //   "tiers": [
+  //     { "hoursBefore": 48, "type": "PERCENT_STAY", "value": 0 },
+  //     { "hoursBefore": 24, "type": "PERCENT_FIRST_NIGHT", "value": 50 },
+  //     { "hoursBefore": 0,  "type": "PERCENT_STAY", "value": 100 }
+  //   ],
+  //   "noShow": { "type": "PERCENT_FIRST_NIGHT", "value": 100 }
+  // }
+  rules Json
+
+  bookings Booking[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Tax {
+  id       String  @id @default(cuid())
+  name     String  @unique
+  type     TaxType
+  value    Float
+  isActive Boolean @default(true)
+
+  // Applies to line types (ROOM_NIGHT, EXTRA, ROOM_SERVICE, etc.)
+  appliesTo String[] @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model Fee {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  type      TaxType
+  value     Float
+  frequency FeeFrequency @default(PER_STAY)
+  isActive  Boolean      @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model RatePlan {
+  id          String  @id @default(cuid())
+  code        String  @unique
+  name        String
+  description String?
+  currency    String  @default("USD")
+  isActive    Boolean @default(true)
+
+  defaultTaxId String?
+  defaultTax   Tax? @relation(fields: [defaultTaxId], references: [id], onDelete: SetNull)
+
+  defaultFeeId String?
+  defaultFee   Fee? @relation(fields: [defaultFeeId], references: [id], onDelete: SetNull)
+
+  rules    RateRule[]
+  bookings Booking[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model RateRule {
+  id         String  @id @default(cuid())
+  ratePlanId String
+  ratePlan   RatePlan @relation(fields: [ratePlanId], references: [id], onDelete: Cascade)
+
+  name     String
+  priority Int     @default(0)
+  isActive Boolean @default(true)
+
+  // conditions example:
+  // { "daysOfWeek":[5,6], "from":"2025-07-01", "to":"2025-08-31", "minOccupancyPct": 70 }
+  conditions Json
+
+  // adjustment example:
+  // { "type":"PERCENT", "value": 15 } OR { "type":"FIXED", "value": 20 }
+  adjustment Json
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([ratePlanId])
+  @@index([priority])
+}
+
+model Booking {
+  id            String        @id @default(cuid())
+  bookingNumber String        @unique
+  status        BookingStatus @default(PENDING)
+  source        BookingSource @default(WALK_IN)
+
+  // Dates are stored as DateTime but treated as date-only (checkIn is inclusive, checkOut is exclusive).
+  checkIn  DateTime
+  checkOut DateTime
+
+  adults   Int @default(1)
+  children Int @default(0)
+
+  guestId String
+  guest   Guest @relation(fields: [guestId], references: [id], onDelete: Restrict)
+
+  ratePlanId String?
+  ratePlan   RatePlan? @relation(fields: [ratePlanId], references: [id], onDelete: SetNull)
+
+  cancellationPolicyId String?
+  cancellationPolicy   CancellationPolicy? @relation(fields: [cancellationPolicyId], references: [id], onDelete: SetNull)
+
+  discountType  DiscountType?
+  discountValue Float?
+
+  // Check-in / Check-out signals
+  idVerified    Boolean @default(false)
+  termsAccepted Boolean @default(false)
+  depositRequired Boolean @default(false)
+  depositAmount   Float?
+  checkedInAt   DateTime?
+  checkedOutAt  DateTime?
+
+  internalNotes String?
+  guestNotes    String?
+
+  createdByUserEmail String?
+  createdByUser      User? @relation("BookingCreatedBy", fields: [createdByUserEmail], references: [email])
+
+  // Relations
+  rooms             BookingRoom[]
+  folio             Folio?
+  messages          MessageLog[]
+  tasks             EmployeeTask[]
+  roomServiceOrders Order[] @relation("BookingRoomServiceOrders")
+  roomMoves         RoomMove[]
+
+  // Convenience: rooms currently occupied by this booking
+  currentRooms Table[] @relation("TableCurrentBooking")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([status])
+  @@index([checkIn])
+  @@index([checkOut])
+  @@index([guestId])
+}
+
+model BookingRoom {
+  id        String @id @default(cuid())
+  lineId    String @default(cuid())
+  bookingId String
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  // Assigned room can be null until allocation
+  roomId String?
+  room   Table? @relation("BookingRoomToRoom", fields: [roomId], references: [id], onDelete: SetNull)
+
+  roomTypeId String
+  roomType   RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Restrict)
+
+  startDate DateTime
+  endDate   DateTime
+
+  adults   Int @default(1)
+  children Int @default(0)
+
+  // Assignment metadata
+  assignedAt         DateTime?
+  assignedByUserEmail String?
+  assignedByUser      User? @relation("BookingRoomAssignedBy", fields: [assignedByUserEmail], references: [email])
+
+  // Preferences (used by auto-allocation rules)
+  accessibilityRequired      Boolean  @default(false)
+  requestedAccessibilityTags String[] @default([])
+
+  nights BookingNight[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([bookingId])
+  @@index([roomId])
+  @@index([roomTypeId])
+  @@index([startDate, endDate])
+}
+
+model BookingNight {
+  id            String      @id @default(cuid())
+  bookingRoomId String
+  bookingRoom   BookingRoom @relation(fields: [bookingRoomId], references: [id], onDelete: Cascade)
+
+  // The date of the night (YYYY-MM-DD at 00:00Z)
+  date DateTime
+
+  baseRate       Float
+  rateAfterRules Float
+  finalRate      Float
+  taxAmount      Float @default(0)
+  feeAmount      Float @default(0)
+
+  folioLines FolioLine[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([bookingRoomId, date])
+  @@index([date])
+}
+
+model Folio {
+  id        String      @id @default(cuid())
+  bookingId String      @unique
+  booking   Booking     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  status   FolioStatus @default(OPEN)
+  currency String      @default("USD")
+
+  lines    FolioLine[]
+  payments Payment[]
+  invoices Invoice[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model FolioLine {
+  id      String @id @default(cuid())
+  folioId String
+  folio   Folio  @relation(fields: [folioId], references: [id], onDelete: Cascade)
+
+  type        ChargeType
+  description String
+  quantity    Int   @default(1)
+  unitPrice   Float @default(0)
+  amount      Float @default(0)
+
+  serviceDate DateTime?
+
+  bookingNightId String?
+  bookingNight   BookingNight? @relation(fields: [bookingNightId], references: [id], onDelete: SetNull)
+
+  orderId String?
+  order   Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  createdByUserEmail String?
+  createdByUser      User? @relation("FolioLineCreatedBy", fields: [createdByUserEmail], references: [email])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([folioId])
+  @@index([type])
+  @@index([serviceDate])
+}
+
+model Payment {
+  id      String @id @default(cuid())
+  folioId String
+  folio   Folio  @relation(fields: [folioId], references: [id], onDelete: Cascade)
+
+  method PaymentMethod
+  amount Float
+  status PaymentStatus @default(COMPLETED)
+
+  reference String?
+  paidAt     DateTime @default(now())
+
+  createdByUserEmail String?
+  createdByUser      User? @relation("PaymentCreatedBy", fields: [createdByUserEmail], references: [email])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([folioId])
+  @@index([paidAt])
+}
+
+model Invoice {
+  id            String       @id @default(cuid())
+  invoiceNumber String       @unique
+  folioId       String
+  folio         Folio        @relation(fields: [folioId], references: [id], onDelete: Cascade)
+
+  status InvoiceStatus @default(DRAFT)
+
+  issuedAt DateTime?
+  dueAt    DateTime?
+
+  total      Float @default(0)
+  taxTotal   Float @default(0)
+  balanceDue Float @default(0)
+
+  // Optional: store a rendered PDF URL (e.g. Supabase Storage)
+  pdfUrl String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([folioId])
+  @@index([issuedAt])
+}
+
+model EmployeeTask {
+  id          String       @id @default(cuid())
+  title       String
+  type        TaskType     @default(OTHER)
+  priority    TaskPriority @default(NORMAL)
+  status      TaskStatus   @default(OPEN)
+  description String?
+  notes       String?
+
+  dueAt       DateTime?
+  completedAt DateTime?
+
+  roomId String?
+  room   Table?  @relation("TaskToRoom", fields: [roomId], references: [id], onDelete: SetNull)
+
+  bookingId String?
+  booking   Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  assignedToUserEmail String?
+  assignedToUser      User? @relation("TaskAssignedTo", fields: [assignedToUserEmail], references: [email])
+
+  createdByUserEmail String?
+  createdByUser      User? @relation("TaskCreatedBy", fields: [createdByUserEmail], references: [email])
+
+  comments TaskComment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([assignedToUserEmail])
+  @@index([status])
+  @@index([roomId])
+  @@index([bookingId])
+}
+
+model TaskComment {
+  id     String @id @default(cuid())
+  taskId String
+  task   EmployeeTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  authorUserEmail String?
+  authorUser      User? @relation("TaskCommentAuthor", fields: [authorUserEmail], references: [email])
+
+  body String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([taskId])
+}
+
+model MessageTemplate {
+  id      String @id @default(cuid())
+  name    String @unique
+  channel MessageChannel
+  subject String?
+  body    String
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model MessageLog {
+  id        String @id @default(cuid())
+  bookingId String
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  guestId String?
+  guest   Guest? @relation(fields: [guestId], references: [id], onDelete: SetNull)
+
+  channel MessageChannel
+  to      String
+  subject String?
+  body    String
+  status  MessageStatus @default(QUEUED)
+
+  sentAt DateTime?
+  error  String?
+
+  createdByUserEmail String?
+  createdByUser      User? @relation("MessageCreatedBy", fields: [createdByUserEmail], references: [email])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([bookingId])
+  @@index([sentAt])
+}
+
+model RolePermission {
+  id         String     @id @default(cuid())
+  role       Role
+  permission Permission
+  createdAt  DateTime   @default(now())
+
+  @@unique([role, permission])
+  @@index([role])
+}
+
+model RoomMove {
+  id String @id @default(cuid())
+
+  bookingId String
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  fromRoomId String?
+  fromRoom   Table? @relation("RoomMoveFrom", fields: [fromRoomId], references: [id], onDelete: SetNull)
+
+  toRoomId String?
+  toRoom   Table? @relation("RoomMoveTo", fields: [toRoomId], references: [id], onDelete: SetNull)
+
+  movedAt DateTime @default(now())
+  reason  String
+
+  movedByUserEmail String?
+  movedByUser      User? @relation("RoomMoveBy", fields: [movedByUserEmail], references: [email])
+
+  @@index([bookingId])
+  @@index([movedAt])
+}
+
+model AuditLog {
+  id String @id @default(cuid())
+
+  actorUserEmail String?
+  actorUser      User? @relation("AuditActor", fields: [actorUserEmail], references: [email])
+
+  action     String
+  entityType String
+  entityId   String
+
+  before Json?
+  after  Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorUserEmail])
+}
